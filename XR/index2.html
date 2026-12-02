@@ -34,7 +34,7 @@ import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.m
 {
 // ---------- data (sample scenario) ----------
 const BUDGET = 40;
-const C = { ink:'#F4F1EA', dim:'#A9AEB8', panel:'rgba(18,22,30,0.88)', line:'rgba(255,255,255,0.14)', gold:'#F2C14E', green:'#4CC38A', ghost:'#A9C1FF', grey:'#6B7280' };
+const C = { ink:'#F7F5F0', dim:'#CDD1D8', panel:'rgba(14,17,24,0.95)', line:'rgba(255,255,255,0.14)', gold:'#F2C14E', green:'#4CC38A', ghost:'#A9C1FF', grey:'#6B7280' };
 const shops = [
   { n:'Ceramics studio', d:'350 m', col:'#E8574C', a:-0.95, y:0.25 },
   { n:'Bookshop on the market', d:'500 m', col:'#F2B134', a:-0.42, y:0.95 },
@@ -85,7 +85,7 @@ const world = new THREE.Group(); scene.add(world);
 world.position.set(0, 1.35, 0);
 
 // ---------- helpers ----------
-const PPM = 1400, U = PPM/1000;
+const PPM = 2000, U = PPM/1000;
 const F = (s, w=400) => `${w} ${s}px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif`;
 function rr(g,x,y,w,h,r){ g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
 function card(g,W,H,fill=C.panel){ rr(g,1,1,W-2,H-2,14); g.fillStyle=fill; g.fill(); g.strokeStyle=C.line; g.lineWidth=2; g.stroke(); }
@@ -93,7 +93,7 @@ function wrap(g,text,x,y,maxW,lh,maxLines=9){ const words=String(text).split(' '
   for(const w of words){ const t=line?line+' '+w:w; if(g.measureText(t).width>maxW && line){ g.fillText(line,x,y); y+=lh; line=w; if(++n>=maxLines) return y; } else line=t; }
   if(line){ g.fillText(line,x,y); y+=lh; } return y; }
 function panel(w,h,draw){ const c=document.createElement('canvas'); c.width=Math.round(w*PPM); c.height=Math.round(h*PPM);
-  const tex=new THREE.CanvasTexture(c); tex.colorSpace=THREE.SRGBColorSpace; tex.anisotropy=4;
+  const tex=new THREE.CanvasTexture(c); tex.colorSpace=THREE.SRGBColorSpace; tex.anisotropy=renderer.capabilities.getMaxAnisotropy();
   const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h), new THREE.MeshBasicMaterial({ map:tex, transparent:true, depthWrite:false }));
   m.userData.redraw=()=>{ const g=c.getContext('2d'); g.setTransform(1,0,0,1,0,0); g.clearRect(0,0,c.width,c.height); g.setTransform(U,0,0,U,0,0); g.textBaseline='top'; draw(g,c.width/U,c.height/U); tex.needsUpdate=true; };
   m.userData.redraw(); return m; }
@@ -328,10 +328,15 @@ const raycaster = new THREE.Raycaster(); const tmpM = new THREE.Matrix4();
 function visibleChain(o){ let v=true; o.traverseAncestors(a=>{ if(!a.visible) v=false; }); return v && o.visible!==false; }
 function doHit(){ const hits=raycaster.intersectObjects(clickables,false).filter(h=>visibleChain(h.object) && (!S.family || h.object.userData.familyOK));
   if(hits.length){ hits[0].object.userData.onClick(); return true; } return false; }
+const ctrls=[];
+function usable(h){ return visibleChain(h.object) && (!S.family || h.object.userData.familyOK); }
+// Space / Enter in XR = select whatever is in the centre of view (handy in the WebXR emulator)
+addEventListener('keydown',e=>{ if(!renderer.xr.isPresenting || (e.code!=='Space' && e.code!=='Enter')) return; e.preventDefault();
+  camera.getWorldPosition(raycaster.ray.origin); camera.getWorldDirection(raycaster.ray.direction); doHit(); });
 for(let i=0;i<2;i++){ const c=renderer.xr.getController(i);
   const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3(0,0,-1)]), new THREE.LineBasicMaterial({ color:0xffffff, transparent:true, opacity:0.5 }));
-  line.scale.z=4; line.visible=false; c.add(line);
-  c.addEventListener('connected',e=>{ line.visible = e.data && e.data.targetRayMode==='tracked-pointer'; });
+  line.scale.z=4; line.visible=false; c.add(line); c.userData.line=line; ctrls.push(c);
+  c.addEventListener('connected',e=>{ c.userData.mode = e.data && e.data.targetRayMode; line.visible = xrMode==='immersive-vr' || c.userData.mode==='tracked-pointer'; });
   c.addEventListener('select',()=>{ tmpM.identity().extractRotation(c.matrixWorld); raycaster.ray.origin.setFromMatrixPosition(c.matrixWorld); raycaster.ray.direction.set(0,0,-1).applyMatrix4(tmpM); doHit(); });
   scene.add(c); }
 let yaw=0, pitch=0.08, dist=1.9, drag=null;
@@ -347,25 +352,28 @@ addEventListener('resize',()=>{ camera.aspect=innerWidth/innerHeight; camera.upd
 const note=document.getElementById('note'), arB=document.getElementById('ar'), vrB=document.getElementById('vr'), bar=document.getElementById('bar');
 let needsPlace=0, xrMode='';
 function placeInFront(){ const p=new THREE.Vector3(), d=new THREE.Vector3(); camera.getWorldPosition(p); camera.getWorldDirection(d); d.y=0; if(d.lengthSq()<1e-4) d.set(0,0,-1); d.normalize();
-  world.position.copy(p).addScaledVector(d,1.6); world.position.y=p.y-0.12; world.rotation.set(0,Math.atan2(-d.x,-d.z),0); }
+  world.position.copy(p).addScaledVector(d, xrMode==='immersive-ar'?1.15:1.6); world.position.y=p.y-0.12; world.rotation.set(0,Math.atan2(-d.x,-d.z),0); }
 async function start(mode){ try{ const s=await navigator.xr.requestSession(mode, mode==='immersive-ar'?{ requiredFeatures:['local'] }:{ optionalFeatures:['local-floor'] });
     xrMode=mode; await renderer.xr.setSession(s); const isAR = mode==='immersive-ar';
     scene.background = isAR?null:BG; floor.visible = !isAR; bar.hidden=true; note.hidden=true; needsPlace=3;
+    ctrls.forEach(c=>{ c.userData.line.visible = !isAR || c.userData.mode==='tracked-pointer'; });
     // AR: let the camera feed show through (XR Viewer draws it behind a transparent page)
+    markers.forEach(m=>{ const k=isAR?1.6:1; m.userData.lab.scale.setScalar(k); m.userData.lab.position.y=isAR?0.27:0.2; });
     if(isAR){ renderer.setClearColor(0x000000,0); document.documentElement.style.background='transparent'; document.body.style.background='transparent'; }
     s.addEventListener('end',()=>{ xrMode=''; scene.background=BG; floor.visible=true; bar.hidden=false; note.hidden=false; world.position.set(0,1.35,0); world.rotation.set(0,0,0); camera.updateProjectionMatrix();
-      document.documentElement.style.background=''; document.body.style.background=''; });
+      document.documentElement.style.background=''; document.body.style.background='';
+      markers.forEach(m=>{ m.userData.lab.scale.setScalar(1); m.userData.lab.position.y=0.2; }); });
   }catch(e){ note.textContent='Could not start '+mode.replace('immersive-','').toUpperCase()+': '+e.message; } }
 arB.onclick=()=>start('immersive-ar'); vrB.onclick=()=>start('immersive-vr');
 (async()=>{ let ar=false, vr=false;
   if(navigator.xr){ try{ ar=await navigator.xr.isSessionSupported('immersive-ar'); }catch{} try{ vr=await navigator.xr.isSessionSupported('immersive-vr'); }catch{} }
   arB.hidden=!ar; vrB.hidden=!vr;
-  note.textContent = ar||vr ? 'WebXR ready. In AR, the workbench appears 1.6 m in front of you and the shops float around the room.'
+  note.textContent = ar||vr ? 'WebXR ready. In XR, select with the controller trigger, or look at a button for a second (or look and press Space).'
     : 'No WebXR here, so this is the 3D preview. Open it over https in Chrome with the Immersive Web Emulator, or in an XR browser on your phone.'; })();
 
 // ---------- loop ----------
 selectPerson(0); refreshShops();
-const tmpV=new THREE.Vector3(), tmpD=new THREE.Vector3(), gazeRay=new THREE.Raycaster(); let gazeT=0, gazeOn=null, last=performance.now();
+const tmpV=new THREE.Vector3(), tmpD=new THREE.Vector3(), gazeRay=new THREE.Raycaster(); let gazeT=0, gazeOn=null, gazeFired=false, last=performance.now(); const DWELL=1.1;
 renderer.setAnimationLoop(()=>{ const now=performance.now(), dt=Math.min(0.05,(now-last)/1000); last=now; const t=now/1000;
   if(!renderer.xr.isPresenting){ const c=world.position; camera.position.set(c.x+Math.sin(yaw)*Math.cos(pitch)*dist, c.y+Math.sin(pitch)*dist, c.z+Math.cos(yaw)*Math.cos(pitch)*dist); camera.lookAt(c); }
   if(needsPlace>0 && --needsPlace===0) placeInFront();
@@ -380,16 +388,24 @@ renderer.setAnimationLoop(()=>{ const now=performance.now(), dt=Math.min(0.05,(n
   // pulses
   for(let i=pulses.length-1;i>=0;i--){ const p=pulses[i], k=(now-p.t0)/p.dur; if(k>=1){ p.o.scale.copy(p.o.userData.base); pulses.splice(i,1); continue; }
     p.o.scale.copy(p.o.userData.base).multiplyScalar(1+0.12*Math.sin(k*Math.PI*4)*(1-k)); }
+  // controller hover: aimed-at buttons grow slightly
+  const hovered=new Set();
+  if(renderer.xr.isPresenting) for(const c of ctrls){ if(!c.userData.line.visible) continue; tmpM.identity().extractRotation(c.matrixWorld);
+    raycaster.ray.origin.setFromMatrixPosition(c.matrixWorld); raycaster.ray.direction.set(0,0,-1).applyMatrix4(tmpM);
+    const h=raycaster.intersectObjects(clickables,false).filter(usable)[0]; if(h){ hovered.add(h.object); c.userData.line.scale.z=h.distance; } else c.userData.line.scale.z=4; }
+  if(gazeOn && renderer.xr.isPresenting) hovered.add(gazeOn);
   // button flash
-  allButtons.forEach(b=>{ if(b.userData.flash>0){ b.userData.flash-=dt; b.scale.setScalar(0.94); } else b.scale.setScalar(1); });
+  allButtons.forEach(b=>{ if(b.userData.flash>0){ b.userData.flash-=dt; b.scale.setScalar(0.94); } else b.scale.setScalar(hovered.has(b)?1.07:1); });
   // memory card
   if(memCard.visible){ memTimer-=dt; if(memTimer<=0) memCard.visible=false; }
   // gaze dwell on shop markers (detail on demand)
   camera.getWorldPosition(tmpV); camera.getWorldDirection(tmpD); gazeRay.set(tmpV,tmpD);
-  const gh=S.family?[]:gazeRay.intersectObjects(markers.map(m=>m.children[3]),false);
-  const target=gh.length?gh[0].object.parent:null;
-  if(target!==gazeOn){ gazeOn=target; gazeT=0; } else if(target){ gazeT+=dt; if(gazeT>1.0) target.userData.expandUntil=now+3500; }
-  const frac=target?Math.min(1,gazeT/1.0):0; dwellRing.geometry.dispose(); dwellRing.geometry=new THREE.RingGeometry(0.010,0.013,32,1,Math.PI/2,Math.max(0.01,frac*Math.PI*2)); dwellRing.visible=frac>0&&frac<1;
+  const xr=renderer.xr.isPresenting;
+  const gh=gazeRay.intersectObjects(xr?clickables:markers.map(m=>m.children[3]),false).filter(usable);
+  const target=gh.length?gh[0].object:null;
+  if(target!==gazeOn){ gazeOn=target; gazeT=0; gazeFired=false; }
+  else if(target && !gazeFired){ gazeT+=dt; if(gazeT>DWELL){ gazeFired=true; target.userData.onClick(); } }
+  const frac=target&&!gazeFired?Math.min(1,gazeT/DWELL):0; dwellRing.geometry.dispose(); dwellRing.geometry=new THREE.RingGeometry(0.010,0.013,32,1,Math.PI/2,Math.max(0.01,frac*Math.PI*2)); dwellRing.visible=frac>0&&frac<1;
   markers.forEach(m=>{ const u=m.userData; const picked=S.pick.some(g=>g&&g.shop===u.si) && S.checked;
     const mode=S.family?'small': now<u.expandUntil?'expanded': S.load==='high'?'small':'normal';
     if(mode!==u.mode){ u.mode=mode; u.lab.userData.redraw(); }
