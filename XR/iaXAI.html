@@ -375,6 +375,7 @@ arB.onclick=()=>start('immersive-ar'); vrB.onclick=()=>start('immersive-vr');
 const zoomables=[speech,pre,plan,labels,memCard,...markers.map(m=>m.userData.lab)];
 zoomables.forEach(z=>{ z.userData.home=z.position.clone(); z.userData.zoom=0; });
 let focus=null, focusHold=0;
+const ZOOM_SCALE=0.3, ZOOM_FORWARD=0.06; // how much the looked-at panel grows (30%) and moves toward you (6 cm)
 
 // ---------- loop ----------
 selectPerson(0); refreshShops();
@@ -398,10 +399,10 @@ renderer.setAnimationLoop(()=>{ const now=performance.now(), dt=Math.min(0.05,(n
   if(renderer.xr.isPresenting && !S.family){ const zh=gazeRay.intersectObjects(zoomables,true).filter(h=>visibleChain(h.object));
     let o=zh.length?zh[0].object:null; while(o && !zoomables.includes(o)) o=o.parent;
     if(o){ focus=o; focusHold=0.8; } else if((focusHold-=dt)<=0) focus=null; } else focus=null;
-  zoomables.forEach(z=>{ const u=z.userData; u.zoom+=((z===focus?1:0)-u.zoom)*0.15;
+  zoomables.forEach(z=>{ const u=z.userData; u.zoom+=((z===focus?1:0)-u.zoom)*0.08;
     const k=markers.some(m=>m.userData.lab===z)?(xrMode==='immersive-ar'?1.6:1):1;
-    if(!pulses.some(p=>p.o===z)) z.scale.setScalar(k); z.scale.multiplyScalar(1+0.75*u.zoom);
-    z.position.copy(u.home); z.position.z+=0.2*u.zoom; z.renderOrder=u.zoom>0.05?10:0; });
+    if(!pulses.some(p=>p.o===z)) z.scale.setScalar(k); z.scale.multiplyScalar(1+ZOOM_SCALE*u.zoom);
+    z.position.copy(u.home); z.position.z+=ZOOM_FORWARD*u.zoom; z.renderOrder=u.zoom>0.05?10:0; });
   // controller hover: aimed-at buttons grow slightly
   const hovered=new Set();
   if(renderer.xr.isPresenting) for(const c of ctrls){ if(!c.userData.line.visible) continue; tmpM.identity().extractRotation(c.matrixWorld);
