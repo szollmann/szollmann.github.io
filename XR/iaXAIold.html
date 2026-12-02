@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IA × AI gift agent</title>
+<style>
+/* VOICE: calm research prototype; IDEA: an agent's workbench floating in your room; PICTURE: the 3D scene itself;
+   COLOUR: night blue ground, warm gold agent, one colour per person; TYPE: system UI; LAYOUT: scene full screen, thin top bar */
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#0f1218;color:#F4F1EA;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+canvas{display:block;touch-action:none}
+#bar{position:fixed;top:0;left:0;right:0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 16px;background:linear-gradient(#0f1218ee,#0f121800);z-index:2}
+#bar h1{font-size:16px;font-weight:600;margin:0 8px 0 0}
+#bar p{margin:0;color:#A9AEB8;font-size:13px;flex:1 1 260px}
+#bar button{font:600 14px system-ui,sans-serif;color:#0f1218;background:#F2C14E;border:0;border-radius:999px;padding:10px 18px;min-height:40px;cursor:pointer}
+#bar button.alt{background:#2a3140;color:#F4F1EA}
+#bar button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+#note{position:fixed;left:16px;bottom:14px;right:16px;color:#A9AEB8;font-size:13px;z-index:2;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="bar">
+  <h1>IA × AI gift agent</h1>
+  <p>Prototype: an agent that noticed gift hints all year helps with last-minute Christmas shopping. Drag to look around, tap the 3D buttons.</p>
+  <button id="ar" hidden>Enter AR</button>
+  <button id="vr" class="alt" hidden>Enter VR</button>
+</div>
+<div id="note">Checking for WebXR…</div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+{
+// ---------- data (sample scenario) ----------
+const BUDGET = 40;
+const C = { ink:'#F4F1EA', dim:'#A9AEB8', panel:'rgba(18,22,30,0.88)', line:'rgba(255,255,255,0.14)', gold:'#F2C14E', green:'#4CC38A', ghost:'#A9C1FF', grey:'#6B7280' };
+const shops = [
+  { n:'Ceramics studio', d:'350 m', col:'#E8574C', a:-0.95, y:0.25 },
+  { n:'Bookshop on the market', d:'500 m', col:'#F2B134', a:-0.42, y:0.95 },
+  { n:'Bike shop', d:'900 m', col:'#3FA7D6', a:0.42, y:0.95 },
+  { n:'Old town mall', d:'1.2 km', col:'#B08CF0', a:0.95, y:0.2 }
+];
+const people = [
+  { name:'Mia', rel:'sister', col:'#E8574C',
+    mem:[{ m:4, d:'11 May', t:'Lingered over a hand-thrown mug at the Saturday market', s:0.9 },
+         { m:7, d:'2 Aug', t:'Said she broke her favourite cup', s:0.7 }],
+    gifts:[{ n:'Hand-thrown mug', p:28, s:0.92, shop:0, live:2, cache:3 },
+           { n:'Teapot and cups', p:64, s:0.70, shop:3, live:1, cache:1 },
+           { n:'Loose-leaf tea set', p:22, s:0.61, shop:3, live:6, cache:5 }] },
+  { name:'Dad', rel:'father', col:'#3FA7D6',
+    mem:[{ m:9, d:'14 Oct', t:'Complained his gloves are worn through', s:0.95 },
+         { m:10, d:'30 Nov', t:'Cycled to work at −3 °C', s:0.6 }],
+    gifts:[{ n:'Leather cycling gloves', p:38, s:0.94, shop:2, live:4, cache:0 },
+           { n:'Merino scarf', p:30, s:0.66, shop:3, live:8, cache:9 },
+           { n:'Bike light set', p:45, s:0.58, shop:2, live:3, cache:2 }] },
+  { name:'Jonas', rel:'friend', col:'#F2B134',
+    mem:[{ m:5, d:'20 Jun', t:'Mentioned a sci-fi novel he wants to read', s:0.6 },
+         { m:10, d:'3 Nov', t:'Brought up the same novel again', s:0.85 }],
+    gifts:[{ n:'The sci-fi novel', p:24, s:0.95, shop:1, live:1, cache:2 },
+           { n:'Bookshop voucher', p:25, s:0.60, shop:1, live:99, cache:99 },
+           { n:'Reading lamp', p:49, s:0.52, shop:3, live:2, cache:2 }] }
+];
+const STEPS = ['Read preambles','Recall a year of gift hints','Shortlist a gift per person','Check stock in nearby shops','Ask before reserving','Plan route, schedule the rest'];
+const S = { online:true, load:'low', family:false, running:false, tok:0, person:0, st:STEPS.map(()=>'todo'), step:-1, detail:'',
+  status:'Idle', msg:'Hi Lena. It’s 22 December and you haven’t bought any gifts yet. Tap “Run agent” and I’ll use what I noticed this year.',
+  pick:[null,null,null], approved:{}, pending:null, checked:false };
+
+// ---------- renderer ----------
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local');
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const BG = new THREE.Color('#0f1218');
+scene.background = BG;
+const camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.01, 50);
+scene.add(camera);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.3));
+const sun = new THREE.DirectionalLight(0xffffff, 1.3); sun.position.set(1,3,2); scene.add(sun);
+const floor = new THREE.GridHelper(14, 28, 0x2a3140, 0x1a1f2a); scene.add(floor);
+const world = new THREE.Group(); scene.add(world);
+world.position.set(0, 1.35, 0);
+
+// ---------- helpers ----------
+const PPM = 1400, U = PPM/1000;
+const F = (s, w=400) => `${w} ${s}px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif`;
+function rr(g,x,y,w,h,r){ g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
+function card(g,W,H,fill=C.panel){ rr(g,1,1,W-2,H-2,14); g.fillStyle=fill; g.fill(); g.strokeStyle=C.line; g.lineWidth=2; g.stroke(); }
+function wrap(g,text,x,y,maxW,lh,maxLines=9){ const words=String(text).split(' '); let line='', n=0;
+  for(const w of words){ const t=line?line+' '+w:w; if(g.measureText(t).width>maxW && line){ g.fillText(line,x,y); y+=lh; line=w; if(++n>=maxLines) return y; } else line=t; }
+  if(line){ g.fillText(line,x,y); y+=lh; } return y; }
+function panel(w,h,draw){ const c=document.createElement('canvas'); c.width=Math.round(w*PPM); c.height=Math.round(h*PPM);
+  const tex=new THREE.CanvasTexture(c); tex.colorSpace=THREE.SRGBColorSpace; tex.anisotropy=4;
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h), new THREE.MeshBasicMaterial({ map:tex, transparent:true, depthWrite:false }));
+  m.userData.redraw=()=>{ const g=c.getContext('2d'); g.setTransform(1,0,0,1,0,0); g.clearRect(0,0,c.width,c.height); g.setTransform(U,0,0,U,0,0); g.textBaseline='top'; draw(g,c.width/U,c.height/U); tex.needsUpdate=true; };
+  m.userData.redraw(); return m; }
+const clickables = [];
+function clickable(m, fn, familyOK=false){ m.userData.onClick=fn; m.userData.familyOK=familyOK; clickables.push(m); return m; }
+function button(w,h,getLabel,fn,{familyOK=false,style=()=> 'normal'}={}){
+  const b=panel(w,h,(g,W,H)=>{ const st=style(); rr(g,2,2,W-4,H-4,H/2-2);
+    g.fillStyle = st==='primary'?C.gold: st==='on'?'#33405a': st==='off'?'#2a2f3a':'rgba(36,42,56,0.95)'; g.fill();
+    g.strokeStyle = st==='primary'?C.gold:'rgba(255,255,255,0.25)'; g.lineWidth=2; g.stroke();
+    g.fillStyle = st==='primary'?'#14161c':C.ink; g.font=F(Math.min(22,H*0.42),600); g.textAlign='center'; g.textBaseline='middle'; g.fillText(getLabel(),W/2,H/2+1); });
+  return clickable(b, ()=>{ b.userData.flash=0.18; fn(); }, familyOK); }
+const pulses = [];
+function pulse(o,dur=1.5){ o.userData.base ??= o.scale.clone(); pulses.push({ o, t0:performance.now(), dur:dur*1000 }); }
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+
+// ---------- left column: agent, speech, preambles ----------
+const left = new THREE.Group(); left.position.set(-0.64,0,0.1); left.rotation.y=0.32; world.add(left);
+const orb = new THREE.Group(); orb.position.set(0,0.47,0); left.add(orb);
+const orbMat = new THREE.MeshStandardMaterial({ color:C.gold, emissive:'#7a5410', emissiveIntensity:0.8, roughness:0.35, transparent:true });
+const orbBody = new THREE.Mesh(new THREE.SphereGeometry(0.06,32,24), orbMat); orb.add(orbBody);
+const wire = new THREE.Mesh(new THREE.SphereGeometry(0.064,16,12), new THREE.MeshBasicMaterial({ color:C.ghost, wireframe:true, transparent:true, opacity:0.5 })); wire.visible=false; orb.add(wire);
+const eyeMat = new THREE.MeshBasicMaterial({ color:'#14161c' });
+for(const x of [-0.02,0.02]){ const e=new THREE.Mesh(new THREE.SphereGeometry(0.009,12,8), eyeMat); e.position.set(x,0.012,0.055); orb.add(e); }
+const halo = new THREE.Mesh(new THREE.TorusGeometry(0.085,0.004,8,48), new THREE.MeshBasicMaterial({ color:C.gold, transparent:true, opacity:0.6 })); orb.add(halo);
+orb.traverse(o=>o.userData.noDim=true);
+
+const speech = panel(0.56,0.30,(g,W,H)=>{
+  card(g,W,H);
+  const col = S.family?C.dim : S.online?C.green:C.ghost;
+  g.fillStyle=col; g.beginPath(); g.arc(30,32,8,0,7); g.fill();
+  g.fillStyle=C.ink; g.font=F(22,600); g.fillText('Gift agent',48,20);
+  g.fillStyle=C.dim; g.font=F(17); g.textAlign='right';
+  g.fillText(S.family?'quiet':S.online?'online · cloud model':'offline · on-device model', W-22, 24); g.textAlign='left';
+  g.fillStyle=C.ink; g.font=F(21); wrap(g,S.msg,22,66,W-44,28, S.pending?5:8);
+});
+speech.position.set(0,0.2,0); speech.userData.noDim=true; left.add(speech);
+const yesBtn = button(0.24,0.05,()=>S.online?'Yes, reserve':'Add to route',()=>answer(true),{style:()=> 'primary'});
+const noBtn = button(0.24,0.05,()=> 'Not now',()=>answer(false));
+yesBtn.position.set(-0.13,0.085,0.004); noBtn.position.set(0.13,0.085,0.004);
+yesBtn.visible=noBtn.visible=false; left.add(yesBtn,noBtn);
+
+const pre = panel(0.56,0.25,(g,W,H)=>{
+  card(g,W,H); g.fillStyle=C.dim; g.font=F(16,600); g.fillText('Preambles the agent reads',22,16);
+  const rows=[['Personality','Careful with money · €40 per gift · prefers local shops',C.gold],
+              ['Memory','6 gift hints for 3 people, kept in full since May','#E8574C'],
+              ['Momentary',`22 Dec, 16:40 · old town · network ${S.online?'online':'offline'} · crowd ${S.load}`,'#3FA7D6']];
+  let y=48; for(const [k,v,col] of rows){ g.fillStyle=col; g.fillRect(22,y+3,6,38); g.fillStyle=C.ink; g.font=F(17,600); g.fillText(k,38,y);
+    g.fillStyle=C.dim; g.font=F(16); y=wrap(g,v,38,y+22,W-60,20,2)+10; }
+});
+pre.position.set(0,-0.1,0); left.add(pre);
+
+// ---------- centre: plan ----------
+const plan = panel(0.52,0.44,(g,W,H)=>{
+  card(g,W,H); g.fillStyle=C.ink; g.font=F(22,600); g.fillText('Agent plan',22,18);
+  g.fillStyle=S.status==='Waiting for you'?C.gold:C.dim; g.font=F(17,600); g.textAlign='right'; g.fillText(S.status,W-22,22); g.textAlign='left';
+  let y=62;
+  STEPS.forEach((s,i)=>{ const st=S.st[i];
+    g.lineWidth=3; g.beginPath(); g.arc(34,y+11,9,0,7);
+    if(st==='done'){ g.fillStyle=C.green; g.fill(); }
+    else if(st==='doing'){ g.strokeStyle=C.gold; g.stroke(); g.fillStyle=C.gold; g.beginPath(); g.arc(34,y+11,4,0,7); g.fill(); }
+    else if(st==='skip'){ g.strokeStyle=C.grey; g.stroke(); }
+    else { g.strokeStyle='rgba(255,255,255,0.3)'; g.stroke(); }
+    g.fillStyle= st==='todo'?C.dim:C.ink; g.font=F(19, st==='doing'?600:400); g.fillText(s,54,y);
+    y+=30; if(st==='doing' && S.detail){ g.fillStyle=C.gold; g.font=F(15); g.fillText(S.detail,54,y-4); y+=20; } y+=8; });
+  const ids=Object.keys(S.approved); const total=ids.reduce((a,i)=>a+S.pick[i].p,0);
+  g.strokeStyle=C.line; g.lineWidth=2; g.beginPath(); g.moveTo(22,H-58); g.lineTo(W-22,H-58); g.stroke();
+  g.fillStyle=C.dim; g.font=F(16);
+  g.fillText(`Agreed: ${ids.length} of 3 gifts · €${total} of €${BUDGET*3}`,22,H-44);
+});
+plan.position.set(0,0.18,0); world.add(plan);
+
+// ---------- right column: shortlist ----------
+const right = new THREE.Group(); right.position.set(0.64,0,0.1); right.rotation.y=-0.32; world.add(right);
+const head = panel(0.56,0.045,(g,W)=>{ g.fillStyle=C.dim; g.font=F(17,600); g.fillText('Shortlist · bar height = match with the hints',4,10); });
+head.position.set(0,0.515,0); right.add(head);
+const tabs = people.map((p,i)=>{ const t=button(0.17,0.055,()=>p.name,()=>selectPerson(i),{style:()=>S.person===i?'on':'normal'});
+  t.position.set((i-1)*0.185,0.45,0); right.add(t); return t; });
+const plate = new THREE.Mesh(new THREE.BoxGeometry(0.54,0.008,0.14), new THREE.MeshStandardMaterial({ color:'#2a3140', transparent:true })); plate.position.y=0.08; right.add(plate);
+const bars = [0,1,2].map(i=>{ const b=new THREE.Mesh(new THREE.BoxGeometry(0.08,1,0.08), new THREE.MeshStandardMaterial({ color:C.grey, roughness:0.5, transparent:true }));
+  b.position.set((i-1)*0.17,0.084,0); b.scale.y=0.001; b.userData.h=0.001; right.add(b);
+  return clickable(b,()=>{ const g=people[S.person].gifts[i]; say(`${g.n}: ${Math.round(g.s*100)}% match, €${g.p}${g.p>BUDGET?', over your €40 budget':''}. ${S.online?`${g.live>50?'Available':g.live+' in stock'}`:`${g.cache>50?'Available':g.cache+' in stock'} on 18 Dec (cached)`} at ${shops[g.shop].n}.`); }); });
+const labels = panel(0.56,0.15,(g,W,H)=>{
+  const p=people[S.person]; card(g,W,H);
+  p.gifts.forEach((gi,i)=>{ const cx=W/2+(i-1)*170; g.textAlign='center';
+    g.fillStyle=C.ink; g.font=F(16,600); const y=wrap(g,gi.n,cx,12,150,19,2);
+    g.fillStyle=C.dim; g.font=F(15); g.fillText(`€${gi.p} · ${Math.round(gi.s*100)}% match`,cx,Math.max(y,50)+2);
+    const ap = S.approved[S.person]!==undefined && S.pick[S.person]===gi;
+    const picked = S.pick[S.person]===gi;
+    let tag = gi.p>BUDGET?'Over budget': ap?S.approved[S.person]: picked?'Agent’s pick':'';
+    g.fillStyle = gi.p>BUDGET?C.grey: ap?C.green:C.gold; g.font=F(15,600); g.fillText(tag,cx,Math.max(y,50)+24); });
+  g.textAlign='left'; });
+labels.position.set(0,-0.005,0.0); right.add(labels);
+
+// ---------- bottom: a year of gift hints ----------
+const TW=1.7, X0=-TW/2;
+const tl = new THREE.Group(); tl.position.set(0,-0.42,0.16); world.add(tl);
+const track = new THREE.Mesh(new THREE.BoxGeometry(TW,0.006,0.012), new THREE.MeshStandardMaterial({ color:'#4a5468', transparent:true })); tl.add(track);
+const months = panel(TW,0.085,(g,W)=>{ g.font=F(16,600); g.textAlign='center';
+  'JFMAMJJASOND'.split('').forEach((m,i)=>{ g.fillStyle=C.dim; g.fillText(m,(i+0.5)/12*W,8); });
+  g.textAlign='left'; g.fillStyle=C.dim; g.font=F(16); g.fillText('A year of gift hints the agent noticed · tap a pin',4,46);
+  g.fillStyle='#E8574C'; g.font=F(15,600); g.textAlign='right'; g.fillText('Today, 22 Dec',W-4,46); g.textAlign='left'; });
+months.position.set(0,-0.048,0); tl.add(months);
+const today = new THREE.Mesh(new THREE.BoxGeometry(0.004,0.2,0.004), new THREE.MeshBasicMaterial({ color:'#E8574C', transparent:true }));
+today.position.set(X0+(11+21/31)/12*TW,0.1,0); tl.add(today);
+const memCard = panel(0.42,0.13,()=>{}); memCard.visible=false; memCard.userData.noDim=false; tl.add(memCard);
+let memTimer=0;
+const pins=[];
+people.forEach((p,pi)=>p.mem.forEach(mm=>{ const day=parseInt(mm.d,10); const x=X0+(mm.m+(day-1)/31)/12*TW; const h=0.05+0.1*mm.s;
+  const pin=new THREE.Group(); pin.position.set(x,0,0); tl.add(pin);
+  const stem=new THREE.Mesh(new THREE.CylinderGeometry(0.003,0.003,h,8), new THREE.MeshStandardMaterial({ color:p.col, transparent:true })); stem.position.y=h/2; pin.add(stem);
+  const headM=new THREE.Mesh(new THREE.SphereGeometry(0.02,16,12), new THREE.MeshStandardMaterial({ color:p.col, emissive:p.col, emissiveIntensity:0.25, transparent:true })); headM.position.y=h; pin.add(headM);
+  clickable(headM,()=>showMemory(p,mm,x,h)); pins.push(pin); }));
+function showMemory(p,mm,x,h){
+  memCard.userData.redraw = (()=>{ const c=memCard.material.map.image; const g=c.getContext('2d'); g.setTransform(1,0,0,1,0,0); g.clearRect(0,0,c.width,c.height); g.setTransform(U,0,0,U,0,0); g.textBaseline='top';
+    const W=c.width/U, H=c.height/U; card(g,W,H); g.fillStyle=p.col; g.fillRect(16,16,6,H-32);
+    g.fillStyle=C.ink; g.font=F(18,600); g.fillText(`${p.name}, ${mm.d}`,34,16); g.fillStyle=C.dim; g.font=F(17); wrap(g,mm.t,34,44,W-56,22,3);
+    memCard.material.map.needsUpdate=true; });
+  memCard.userData.redraw(); memCard.position.set(Math.max(X0+0.21,Math.min(-X0-0.21,x)),h+0.1,0.03); memCard.visible=true; memTimer=6;
+  selectPerson(people.indexOf(p)); }
+
+// ---------- bottom buttons ----------
+const ctrl = new THREE.Group(); ctrl.position.set(0,-0.61,0.18); ctrl.rotation.x=-0.25; world.add(ctrl);
+const bRun = button(0.28,0.065,()=>S.running?'Agent working…':'Run agent',runAgent,{style:()=>S.running?'off':'primary'});
+const bNet = button(0.28,0.065,()=>`Network: ${S.online?'online':'offline'}`,toggleNet,{style:()=>S.online?'normal':'on'});
+const bLoad = button(0.28,0.065,()=>`Crowd: ${S.load==='low'?'quiet':'packed'}`,toggleLoad,{style:()=>S.load==='high'?'on':'normal'});
+const bFam = button(0.28,0.065,()=>S.family?'Next morning':'Family time',toggleFamily,{familyOK:true,style:()=>S.family?'on':'normal'});
+const bRec = button(0.2,0.065,()=> 'Recenter',()=>{ if(renderer.xr.isPresenting) placeInFront(); else { yaw=0; pitch=0.08; dist=1.9; } },{familyOK:true});
+bFam.userData.noDim=bRec.userData.noDim=true;
+[bRun,bNet,bLoad,bFam,bRec].forEach((b,i,a)=>{ const ws=[0.28,0.28,0.28,0.28,0.2]; const tot=ws.reduce((x,y)=>x+y)+0.03*4; let x=-tot/2; for(let k=0;k<i;k++) x+=ws[k]+0.03; b.position.x=x+ws[i]/2; ctrl.add(b); });
+const allButtons=[bRun,bNet,bLoad,bFam,bRec,yesBtn,noBtn,...tabs];
+
+// ---------- situated shops around you ----------
+const town = new THREE.Group(); world.add(town);
+const markers = shops.map((s,si)=>{ const g=new THREE.Group(); const r=2.5; g.position.set(r*Math.sin(s.a), s.y, -r*Math.cos(s.a)+0.6); g.rotation.y=-s.a*0.85; town.add(g);
+  const icon=new THREE.Mesh(new THREE.SphereGeometry(0.05,20,14), new THREE.MeshStandardMaterial({ color:s.col, emissive:s.col, emissiveIntensity:0.35, transparent:true })); g.add(icon);
+  const cone=new THREE.Mesh(new THREE.ConeGeometry(0.03,0.08,16), new THREE.MeshStandardMaterial({ color:s.col, transparent:true })); cone.rotation.x=Math.PI; cone.position.y=-0.07; g.add(cone);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.085,0.006,8,40), new THREE.MeshBasicMaterial({ color:C.gold, transparent:true })); ring.visible=false; g.add(ring);
+  const hit=new THREE.Mesh(new THREE.SphereGeometry(0.28,8,6), new THREE.MeshBasicMaterial({ visible:false })); g.add(hit);
+  const lab=panel(0.5,0.24,(gg,W,H)=>{ const mode=g.userData.mode; if(mode==='small') return;
+    const items=people.flatMap(p=>p.gifts.filter(x=>x.shop===si).map(x=>({p,x})));
+    const hh = mode==='expanded'?H:74; card(gg,W,hh); gg.fillStyle=s.col; gg.fillRect(16,16,6,hh-32);
+    gg.fillStyle=C.ink; gg.font=F(21,600); gg.fillText(s.n,34,14); gg.fillStyle=C.dim; gg.font=F(16); gg.fillText(`${s.d} away${mode==='expanded'?'':' · look here for detail'}`,34,44);
+    if(mode==='expanded'){ let y=78; gg.font=F(16);
+      for(const {p,x} of items){ const n=S.online?x.live:x.cache; const st=n>50?'available':n===0?'sold out':`${n} in stock`;
+        gg.fillStyle=n===0?C.grey:C.ink; gg.fillText(`${x.n} (for ${p.name}) · ${st}`,34,y); y+=24; }
+      gg.fillStyle=S.online?C.green:C.ghost; gg.font=F(15,600); gg.fillText(S.online?'Live stock':'Cached on 18 Dec, may be out of date',34,H-30); } });
+  lab.position.set(0,0.2,0); g.add(lab);
+  g.userData={ mode:'', icon, lab, ring, si, expandUntil:0 };
+  clickable(hit,()=>{ g.userData.expandUntil=performance.now()+6000; });
+  return g; });
+
+// ---------- gaze reticle (center of view) ----------
+const ret = new THREE.Mesh(new THREE.RingGeometry(0.006,0.009,32), new THREE.MeshBasicMaterial({ color:0xffffff, transparent:true, opacity:0.7, depthTest:false }));
+ret.position.z=-0.6; ret.renderOrder=999; camera.add(ret);
+const dwellRing = new THREE.Mesh(new THREE.RingGeometry(0.010,0.013,32,1,0,0.01), new THREE.MeshBasicMaterial({ color:C.gold, depthTest:false }));
+dwellRing.position.z=-0.6; dwellRing.renderOrder=999; camera.add(dwellRing);
+
+// ---------- behaviour ----------
+function say(long, short){ S.msg = (S.load==='high' && short)?short:long; speech.userData.redraw(); }
+function setStatus(s){ S.status=s; plan.userData.redraw(); }
+function setStep(i,st,detail=''){ S.st[i]=st; S.step=i; S.detail=detail; plan.userData.redraw(); }
+function redrawButtons(){ allButtons.forEach(b=>b.userData.redraw()); }
+function selectPerson(i){ S.person=i; const p=people[i];
+  p.gifts.forEach((g,k)=>{ bars[k].userData.h=0.02+g.s*0.27; bars[k].material.color.set(g.p>BUDGET?'#4b5263':p.col); });
+  labels.userData.redraw(); redrawButtons(); }
+function rankPick(p, useStock){ const ok=p.gifts.filter(g=>g.p<=BUDGET && (!useStock || (S.online?g.live:g.cache)>0)); return ok.sort((a,b)=>b.s-a.s)[0]; }
+function showAsk(v){ yesBtn.visible=noBtn.visible=v; yesBtn.userData.redraw(); speech.userData.redraw(); }
+function ask(){ return new Promise(r=>{ S.pending=r; showAsk(true); setStatus('Waiting for you'); }); }
+function answer(v){ const r=S.pending; if(!r) return; S.pending=null; showAsk(false); setStatus('Working'); r(v); }
+function refreshShops(){ markers.forEach(m=>m.userData.lab.userData.redraw()); }
+function toggleNet(){ S.online=!S.online; wire.visible=!S.online;
+  orbMat.color.set(S.online?C.gold:C.ghost); orbMat.emissive.set(S.online?'#7a5410':'#26365e'); orbMat.userData.base=S.online?1:0.45; halo.material.color.set(S.online?C.gold:C.ghost);
+  if(!S.running) say(S.online?'Back online. I can check live stock and reserve items again.':'The network dropped. I’ve switched to my on-device model: I know less, can only use stock cached on 18 Dec, and can’t reserve anything.',
+                     S.online?'Online again.':'Offline: on-device model, cached data only.');
+  pre.userData.redraw(); speech.userData.redraw(); refreshShops(); yesBtn.userData.redraw(); redrawButtons(); }
+function toggleLoad(){ S.load=S.load==='low'?'high':'low'; pre.userData.redraw(); redrawButtons();
+  if(!S.running) say(S.load==='high'?'It’s packed in here. I’ll keep the shop icons small and my messages short. Look at an icon for a moment to open it.':'Quieter now. Shop names are back.', S.load==='high'?'Packed. Icons stay small; look at one to open it.':null); }
+let dimTarget=1, dimCur=1;
+function toggleFamily(){
+  if(!S.family){ S.tok++; S.running=false; if(S.pending){ S.pending=null; showAsk(false); }
+    S.family=true; dimTarget=0.06; setStatus('Quiet');
+    say('Family time, so I’ll stay out of the way. I’ve scheduled a price check for the remaining gifts at 03:00, when power is cheapest, and will run it on-device.'); }
+  else { S.family=false; dimTarget=1; setStatus('Idle');
+    say('Good morning. Overnight I re-checked prices: the merino scarf dropped to €26 at the old town mall. Everything else is unchanged. Tap “Run agent” to continue.'); }
+  redrawButtons(); speech.userData.redraw(); }
+
+async function runAgent(){
+  if(S.running || S.family) return; const tok=++S.tok; const live=()=>tok===S.tok;
+  S.running=true; S.st=STEPS.map(()=> 'todo'); S.approved={}; S.pick=[null,null,null]; S.checked=false; redrawButtons(); setStatus('Working');
+  setStep(0,'doing','Personality, memory, momentary'); pulse(pre,2.6);
+  say('It’s 22 December and nothing is bought yet. You’re careful with money, so I’ll keep each gift under €40 and prefer local shops.','22 Dec, nothing bought. Under €40 each, local shops.');
+  await sleep(3400); if(!live()) return; setStep(0,'done');
+  setStep(1,'doing','Reading the full record, not a summary');
+  say('I kept every gift hint I noticed this year, not just a summary: six of them, two for each person.','6 hints, 2 per person.');
+  for(const p of pins){ pulse(p,1.4); await sleep(320); if(!live()) return; }
+  await sleep(1400); if(!live()) return; setStep(1,'done');
+  setStep(2,'doing','Ranking by match and budget');
+  for(let i=0;i<3;i++){ selectPerson(i); const p=people[i]; S.pick[i]=rankPick(p,false); labels.userData.redraw();
+    pulse(bars[p.gifts.indexOf(S.pick[i])],1.6);
+    say(`${p.name}: the ${S.pick[i].n.toLowerCase()}, €${S.pick[i].p}. It matches what you saw on ${p.mem.map(m=>m.d).join(' and ')}.`, `${p.name}: ${S.pick[i].n}, €${S.pick[i].p}.`);
+    await sleep(2800); if(!live()) return; }
+  setStep(2,'done');
+  setStep(3,'doing', S.online?'Live stock from 4 shops':'Offline: stock cached on 18 Dec');
+  S.checked=true; refreshShops(); markers.forEach(m=>{ m.userData.expandUntil=performance.now()+4500; pulse(m.userData.icon,2); });
+  const before=S.pick.slice(); for(let i=0;i<3;i++){ S.pick[i]=rankPick(people[i],true); }
+  const swapped=[0,1,2].filter(i=>before[i]!==S.pick[i]);
+  if(S.online) say('I checked live stock in the shops around you. The mug has 2 left, the novel only 1, the gloves 4. All are within 1 km.','Live stock: all 3 available nearby.');
+  else if(swapped.length){ const i=swapped[0]; selectPerson(i);
+    say(`I’m offline, so I’m using stock cached on 18 Dec. It says the ${before[i].n.toLowerCase()} were sold out, so I’d switch ${people[i].name} to the ${S.pick[i].n.toLowerCase()}. This may be out of date.`, `Offline, cached stock: ${before[i].n} maybe sold out. Suggest ${S.pick[i].n}.`); }
+  else say('I’m offline, so this is stock cached on 18 Dec. It may be out of date.','Offline: cached stock.');
+  labels.userData.redraw(); await sleep(4200); if(!live()) return; setStep(3,'done');
+  setStep(4,'doing','You decide, I act');
+  for(let i=0;i<3;i++){ selectPerson(i); const g=S.pick[i], sh=shops[g.shop];
+    markers[g.shop].userData.expandUntil=performance.now()+8000;
+    say(S.online?`Shall I reserve the ${g.n.toLowerCase()} for ${people[i].name} at ${sh.n}, ${sh.d} away? €${g.p}.`:`I can’t reserve while offline. Add the ${g.n.toLowerCase()} at ${sh.n} to your route instead?`,
+        S.online?`Reserve ${g.n} at ${sh.n}? €${g.p}`:`Add ${g.n} at ${sh.n} to route?`);
+    const yes=await ask(); if(!live()) return;
+    if(yes) S.approved[i]=S.online?'Reserved':'On your route';
+    labels.userData.redraw(); plan.userData.redraw(); await sleep(500); }
+  setStep(4,'done');
+  setStep(5,'doing','Route, then overnight checks');
+  const ids=Object.keys(S.approved).map(Number); const stops=[...new Set(ids.map(i=>shops[S.pick[i].shop].n))];
+  const total=ids.reduce((a,i)=>a+S.pick[i].p,0); const rest=3-ids.length;
+  say(stops.length?`Route: ${stops.join(' → ')}. €${total} of your €${BUDGET*3}. ${rest?`I’ll keep watching for the ${rest===1?'last gift':rest+' open gifts'} and re-check prices tonight at 03:00, when power is cheapest.`:'All three sorted. I’ll re-check prices tonight at 03:00, when power is cheapest.'}`
+              :`Nothing reserved. I’ll keep the shortlist and re-check prices tonight at 03:00, when power is cheapest.`,
+      stops.length?`Route: ${stops.join(' → ')}. €${total}.`:'Nothing reserved. Re-check at 03:00.');
+  stops.forEach(n=>{ const m=markers[shops.findIndex(s=>s.n===n)]; m.userData.expandUntil=performance.now()+6000; });
+  await sleep(1200); if(!live()) return; setStep(5,'done'); setStatus('Done'); S.running=false; redrawButtons(); }
+
+// ---------- input ----------
+const raycaster = new THREE.Raycaster(); const tmpM = new THREE.Matrix4();
+function visibleChain(o){ let v=true; o.traverseAncestors(a=>{ if(!a.visible) v=false; }); return v && o.visible!==false; }
+function doHit(){ const hits=raycaster.intersectObjects(clickables,false).filter(h=>visibleChain(h.object) && (!S.family || h.object.userData.familyOK));
+  if(hits.length){ hits[0].object.userData.onClick(); return true; } return false; }
+for(let i=0;i<2;i++){ const c=renderer.xr.getController(i);
+  const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3(0,0,-1)]), new THREE.LineBasicMaterial({ color:0xffffff, transparent:true, opacity:0.5 }));
+  line.scale.z=4; line.visible=false; c.add(line);
+  c.addEventListener('connected',e=>{ line.visible = e.data && e.data.targetRayMode==='tracked-pointer'; });
+  c.addEventListener('select',()=>{ tmpM.identity().extractRotation(c.matrixWorld); raycaster.ray.origin.setFromMatrixPosition(c.matrixWorld); raycaster.ray.direction.set(0,0,-1).applyMatrix4(tmpM); doHit(); });
+  scene.add(c); }
+let yaw=0, pitch=0.08, dist=1.9, drag=null;
+const cv=renderer.domElement;
+cv.addEventListener('pointerdown',e=>{ drag={ x:e.clientX, y:e.clientY, moved:0 }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove',e=>{ if(!drag) return; const dx=e.clientX-drag.x, dy=e.clientY-drag.y; drag.moved+=Math.abs(dx)+Math.abs(dy); drag.x=e.clientX; drag.y=e.clientY;
+  yaw-=dx*0.005; pitch=Math.max(-0.6,Math.min(0.9,pitch+dy*0.004)); });
+cv.addEventListener('pointerup',e=>{ if(drag && drag.moved<8){ const n=new THREE.Vector2(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1); raycaster.setFromCamera(n,camera); doHit(); } drag=null; });
+cv.addEventListener('wheel',e=>{ dist=Math.max(0.7,Math.min(3.5,dist+e.deltaY*0.0015)); e.preventDefault(); },{ passive:false });
+addEventListener('resize',()=>{ camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth,innerHeight); });
+
+// ---------- XR session ----------
+const note=document.getElementById('note'), arB=document.getElementById('ar'), vrB=document.getElementById('vr'), bar=document.getElementById('bar');
+let needsPlace=0, xrMode='';
+function placeInFront(){ const p=new THREE.Vector3(), d=new THREE.Vector3(); camera.getWorldPosition(p); camera.getWorldDirection(d); d.y=0; if(d.lengthSq()<1e-4) d.set(0,0,-1); d.normalize();
+  world.position.copy(p).addScaledVector(d,1.6); world.position.y=p.y-0.12; world.rotation.set(0,Math.atan2(-d.x,-d.z),0); }
+async function start(mode){ try{ const s=await navigator.xr.requestSession(mode, mode==='immersive-ar'?{ requiredFeatures:['local'] }:{ optionalFeatures:['local-floor'] });
+    xrMode=mode; await renderer.xr.setSession(s); scene.background = mode==='immersive-ar'?null:BG; floor.visible = mode!=='immersive-ar'; bar.hidden=true; note.hidden=true; needsPlace=3;
+    s.addEventListener('end',()=>{ xrMode=''; scene.background=BG; floor.visible=true; bar.hidden=false; note.hidden=false; world.position.set(0,1.35,0); world.rotation.set(0,0,0); camera.updateProjectionMatrix(); });
+  }catch(e){ note.textContent='Could not start '+mode.replace('immersive-','').toUpperCase()+': '+e.message; } }
+arB.onclick=()=>start('immersive-ar'); vrB.onclick=()=>start('immersive-vr');
+(async()=>{ let ar=false, vr=false;
+  if(navigator.xr){ try{ ar=await navigator.xr.isSessionSupported('immersive-ar'); }catch{} try{ vr=await navigator.xr.isSessionSupported('immersive-vr'); }catch{} }
+  arB.hidden=!ar; vrB.hidden=!vr;
+  note.textContent = ar||vr ? 'WebXR ready. In AR, the workbench appears 1.6 m in front of you and the shops float around the room.'
+    : 'No WebXR here, so this is the 3D preview. Open it over https in Chrome with the Immersive Web Emulator, or in an XR browser on your phone.'; })();
+
+// ---------- loop ----------
+selectPerson(0); refreshShops();
+const tmpV=new THREE.Vector3(), tmpD=new THREE.Vector3(), gazeRay=new THREE.Raycaster(); let gazeT=0, gazeOn=null, last=performance.now();
+renderer.setAnimationLoop(()=>{ const now=performance.now(), dt=Math.min(0.05,(now-last)/1000); last=now; const t=now/1000;
+  if(!renderer.xr.isPresenting){ const c=world.position; camera.position.set(c.x+Math.sin(yaw)*Math.cos(pitch)*dist, c.y+Math.sin(pitch)*dist, c.z+Math.cos(yaw)*Math.cos(pitch)*dist); camera.lookAt(c); }
+  if(needsPlace>0 && --needsPlace===0) placeInFront();
+  // agent orb
+  const thinking=S.running && !S.pending; const ghost=!S.online;
+  orb.position.y=0.47+Math.sin(t*(ghost?2.4:1.4))*(ghost?0.012:0.006);
+  const sc=(S.family?0.45:1)*(thinking?1+0.06*Math.sin(t*6):1); orb.scale.setScalar(orb.scale.x+(sc-orb.scale.x)*0.15);
+  orbMat.opacity = (ghost?0.45+0.1*Math.sin(t*9):1)*(S.family?0.5:1); halo.rotation.z+=dt*(thinking?2:0.4); halo.material.opacity=S.family?0.15:0.6;
+  wire.rotation.y+=dt*0.8;
+  // bars grow
+  bars.forEach(b=>{ b.scale.y+= (b.userData.h-b.scale.y)*0.12; b.position.y=0.084+b.scale.y/2; });
+  // pulses
+  for(let i=pulses.length-1;i>=0;i--){ const p=pulses[i], k=(now-p.t0)/p.dur; if(k>=1){ p.o.scale.copy(p.o.userData.base); pulses.splice(i,1); continue; }
+    p.o.scale.copy(p.o.userData.base).multiplyScalar(1+0.12*Math.sin(k*Math.PI*4)*(1-k)); }
+  // button flash
+  allButtons.forEach(b=>{ if(b.userData.flash>0){ b.userData.flash-=dt; b.scale.setScalar(0.94); } else b.scale.setScalar(1); });
+  // memory card
+  if(memCard.visible){ memTimer-=dt; if(memTimer<=0) memCard.visible=false; }
+  // gaze dwell on shop markers (detail on demand)
+  camera.getWorldPosition(tmpV); camera.getWorldDirection(tmpD); gazeRay.set(tmpV,tmpD);
+  const gh=S.family?[]:gazeRay.intersectObjects(markers.map(m=>m.children[3]),false);
+  const target=gh.length?gh[0].object.parent:null;
+  if(target!==gazeOn){ gazeOn=target; gazeT=0; } else if(target){ gazeT+=dt; if(gazeT>1.0) target.userData.expandUntil=now+3500; }
+  const frac=target?Math.min(1,gazeT/1.0):0; dwellRing.geometry.dispose(); dwellRing.geometry=new THREE.RingGeometry(0.010,0.013,32,1,Math.PI/2,Math.max(0.01,frac*Math.PI*2)); dwellRing.visible=frac>0&&frac<1;
+  markers.forEach(m=>{ const u=m.userData; const picked=S.pick.some(g=>g&&g.shop===u.si) && S.checked;
+    const mode=S.family?'small': now<u.expandUntil?'expanded': S.load==='high'?'small':'normal';
+    if(mode!==u.mode){ u.mode=mode; u.lab.userData.redraw(); }
+    u.lab.visible = mode!=='small'; u.ring.visible=picked && !S.family; u.ring.rotation.z+=dt;
+    const s=(S.load==='high'&&mode==='small')?0.6:1; u.icon.scale.setScalar(u.icon.scale.x+(s-u.icon.scale.x)*0.2); });
+  // diminish for family time
+  if(Math.abs(dimTarget-dimCur)>0.002){ dimCur+=(dimTarget-dimCur)*0.08;
+    world.traverse(o=>{ if(!o.material || o.userData.noDim || orb.children.includes(o)) return; const m=o.material; if(m.userData.base===undefined) m.userData.base=m.opacity; m.opacity=m.userData.base*dimCur; }); }
+  renderer.render(scene,camera); });
+}
+</script>
+</body>
+</html>

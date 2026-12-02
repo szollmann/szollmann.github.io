@@ -34,7 +34,7 @@ import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.m
 {
 // ---------- data (sample scenario) ----------
 const BUDGET = 40;
-const C = { ink:'#F4F1EA', dim:'#A9AEB8', panel:'rgba(18,22,30,0.88)', line:'rgba(255,255,255,0.14)', gold:'#F2C14E', green:'#4CC38A', ghost:'#A9C1FF', grey:'#6B7280' };
+const C = { ink:'#F7F5F0', dim:'#CDD1D8', panel:'rgba(14,17,24,0.95)', line:'rgba(255,255,255,0.14)', gold:'#F2C14E', green:'#4CC38A', ghost:'#A9C1FF', grey:'#6B7280' };
 const shops = [
   { n:'Ceramics studio', d:'350 m', col:'#E8574C', a:-0.95, y:0.25 },
   { n:'Bookshop on the market', d:'500 m', col:'#F2B134', a:-0.42, y:0.95 },
@@ -85,7 +85,7 @@ const world = new THREE.Group(); scene.add(world);
 world.position.set(0, 1.35, 0);
 
 // ---------- helpers ----------
-const PPM = 1400, U = PPM/1000;
+const PPM = 2000, U = PPM/1000;
 const F = (s, w=400) => `${w} ${s}px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif`;
 function rr(g,x,y,w,h,r){ g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
 function card(g,W,H,fill=C.panel){ rr(g,1,1,W-2,H-2,14); g.fillStyle=fill; g.fill(); g.strokeStyle=C.line; g.lineWidth=2; g.stroke(); }
@@ -93,7 +93,7 @@ function wrap(g,text,x,y,maxW,lh,maxLines=9){ const words=String(text).split(' '
   for(const w of words){ const t=line?line+' '+w:w; if(g.measureText(t).width>maxW && line){ g.fillText(line,x,y); y+=lh; line=w; if(++n>=maxLines) return y; } else line=t; }
   if(line){ g.fillText(line,x,y); y+=lh; } return y; }
 function panel(w,h,draw){ const c=document.createElement('canvas'); c.width=Math.round(w*PPM); c.height=Math.round(h*PPM);
-  const tex=new THREE.CanvasTexture(c); tex.colorSpace=THREE.SRGBColorSpace; tex.anisotropy=4;
+  const tex=new THREE.CanvasTexture(c); tex.colorSpace=THREE.SRGBColorSpace; tex.anisotropy=renderer.capabilities.getMaxAnisotropy();
   const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h), new THREE.MeshBasicMaterial({ map:tex, transparent:true, depthWrite:false }));
   m.userData.redraw=()=>{ const g=c.getContext('2d'); g.setTransform(1,0,0,1,0,0); g.clearRect(0,0,c.width,c.height); g.setTransform(U,0,0,U,0,0); g.textBaseline='top'; draw(g,c.width/U,c.height/U); tex.needsUpdate=true; };
   m.userData.redraw(); return m; }
@@ -347,10 +347,16 @@ addEventListener('resize',()=>{ camera.aspect=innerWidth/innerHeight; camera.upd
 const note=document.getElementById('note'), arB=document.getElementById('ar'), vrB=document.getElementById('vr'), bar=document.getElementById('bar');
 let needsPlace=0, xrMode='';
 function placeInFront(){ const p=new THREE.Vector3(), d=new THREE.Vector3(); camera.getWorldPosition(p); camera.getWorldDirection(d); d.y=0; if(d.lengthSq()<1e-4) d.set(0,0,-1); d.normalize();
-  world.position.copy(p).addScaledVector(d,1.6); world.position.y=p.y-0.12; world.rotation.set(0,Math.atan2(-d.x,-d.z),0); }
+  world.position.copy(p).addScaledVector(d, xrMode==='immersive-ar'?1.15:1.6); world.position.y=p.y-0.12; world.rotation.set(0,Math.atan2(-d.x,-d.z),0); }
 async function start(mode){ try{ const s=await navigator.xr.requestSession(mode, mode==='immersive-ar'?{ requiredFeatures:['local'] }:{ optionalFeatures:['local-floor'] });
-    xrMode=mode; await renderer.xr.setSession(s); scene.background = mode==='immersive-ar'?null:BG; floor.visible = mode!=='immersive-ar'; bar.hidden=true; note.hidden=true; needsPlace=3;
-    s.addEventListener('end',()=>{ xrMode=''; scene.background=BG; floor.visible=true; bar.hidden=false; note.hidden=false; world.position.set(0,1.35,0); world.rotation.set(0,0,0); camera.updateProjectionMatrix(); });
+    xrMode=mode; await renderer.xr.setSession(s); const isAR = mode==='immersive-ar';
+    scene.background = isAR?null:BG; floor.visible = !isAR; bar.hidden=true; note.hidden=true; needsPlace=3;
+    // AR: let the camera feed show through (XR Viewer draws it behind a transparent page)
+    markers.forEach(m=>{ const k=isAR?1.6:1; m.userData.lab.scale.setScalar(k); m.userData.lab.position.y=isAR?0.27:0.2; });
+    if(isAR){ renderer.setClearColor(0x000000,0); document.documentElement.style.background='transparent'; document.body.style.background='transparent'; }
+    s.addEventListener('end',()=>{ xrMode=''; scene.background=BG; floor.visible=true; bar.hidden=false; note.hidden=false; world.position.set(0,1.35,0); world.rotation.set(0,0,0); camera.updateProjectionMatrix();
+      document.documentElement.style.background=''; document.body.style.background='';
+      markers.forEach(m=>{ m.userData.lab.scale.setScalar(1); m.userData.lab.position.y=0.2; }); });
   }catch(e){ note.textContent='Could not start '+mode.replace('immersive-','').toUpperCase()+': '+e.message; } }
 arB.onclick=()=>start('immersive-ar'); vrB.onclick=()=>start('immersive-vr');
 (async()=>{ let ar=false, vr=false;
