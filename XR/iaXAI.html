@@ -375,7 +375,7 @@ arB.onclick=()=>start('immersive-ar'); vrB.onclick=()=>start('immersive-vr');
 const zoomables=[speech,pre,plan,labels,memCard,...markers.map(m=>m.userData.lab)];
 zoomables.forEach(z=>{ z.userData.home=z.position.clone(); z.userData.zoom=0; });
 let focus=null, focusHold=0;
-const ZOOM_SCALE=0.3, ZOOM_FORWARD=0.06; // how much the looked-at panel grows (30%) and moves toward you (6 cm)
+const ZOOM_SCALE=0.2, ZOOM_FORWARD=0.05; // how much the looked-at panel grows (30%) and moves toward you (6 cm)
 
 // ---------- loop ----------
 selectPerson(0); refreshShops();
